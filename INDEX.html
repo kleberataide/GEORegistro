@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SIG - Cadastro de Estações Meteorológicas</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem !important;
+            box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1) !important;
+            border: 1px solid #e2e8f0;
+        }
+        .leaflet-popup-content { margin: 12px 14px !important; line-height: 1.5; }
+
+        /* === MARCADOR DE DISPOSITIVO COM SETA === */
+        .device-marker-wrap {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 40px !important;
+            height: 40px !important;
+            /* O transform-origin do marcador inteiro é seu centro */
+        }
+
+        /* Pulsação de localização */
+        .device-pulse {
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: rgba(234, 88, 12, 0.25);
+            animation: pulse-ring 1.8s ease-out infinite;
+        }
+
+        /* Círculo central (ponto de posição) */
+        .device-dot {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            background: #ea580c;
+            border: 2.5px solid white;
+            border-radius: 50%;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+        }
+
+        /* Seta apontando para o azimute */
+        .device-arrow {
+            position: absolute;
+            width: 0;
+            height: 0;
+            border-left: 7px solid transparent;
+            border-right: 7px solid transparent;
+            border-bottom: 20px solid #ea580c;
+            filter: drop-shadow(0 2px 3px rgba(0,0,0,0.45));
+            /* Seta começa apontando para CIMA (Norte = 0°).
+               translateY(-18px) = deslocamos a seta para cima do centro */
+            transform-origin: 50% 100%; /* pivô na base da seta (≈ centro do marcador) */
+            transform: translateY(-18px) rotate(0deg);
+            transition: transform 0.2s ease-out;
+        }
+
+        @keyframes pulse-ring {
+            0%   { transform: scale(0.4); opacity: 0.8; }
+            80%  { transform: scale(1.8); opacity: 0; }
+            100% { transform: scale(1.8); opacity: 0; }
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.97); }
+            to   { opacity: 1; transform: scale(1); }
+        }
+        .animate-fadeIn { animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+        /* Banner de permissão de bússola (iOS) */
+        #compass-banner {
+            display: none;
+            position: fixed;
+            bottom: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 9000;
+            background: #1e293b;
+            color: white;
+            padding: 0.75rem 1.25rem;
+            border-radius: 0.75rem;
+            font-size: 0.8rem;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            white-space: nowrap;
+        }
+        #compass-banner.hidden { display: none !important; }
+
+        /* Status GPS pill */
+        #gps-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .gps-dot-anim { animation: gps-blink 1s ease-in-out infinite; }
+        @keyframes gps-blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden bg-slate-100 font-sans antialiased text-slate-800">
+
+<!-- ========== HEADER ========== -->
+<header class="bg-slate-900 text-white shadow-md px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 z-10 shrink-0 border-b border-slate-800">
+    <div class="flex items-center space-x-3 text-center sm:text-left">
+        <svg class="w-8 h-8 text-sky-400 shrink-0 hidden sm:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 002 2h2.945M11 20.955V18.5a2.5 2.5 0 012.5-2.5h2.5a2.5 2.5 0 002.5-2.5V11a2.5 2.5 0 00-2.5-2.5H18a2 2 0 01-2-2V5a2 2 0 00-2-2H9a2 2 0 00-2 2v1.432"/>
+        </svg>
+        <h1 class="text-base sm:text-xl font-bold tracking-tight bg-gradient-to-r from-white to-slate-300 bg-clip-text text-transparent">
+            SIG - Sistema de Cadastro de Estações Meteorológicas Interativo
+        </h1>
+    </div>
+    <button id="btn-help" class="w-full sm:w-auto flex items-center justify-center space-x-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition">
+        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span>Como usar</span>
+    </button>
+</header>
+
+<!-- ========== MAIN ========== -->
+<main class="flex-1 flex flex-col lg:flex-row min-h-0 relative overflow-y-auto lg:overflow-hidden">
+
+    <!-- SIDEBAR -->
+    <aside class="w-full lg:w-[380px] bg-white lg:border-r border-b lg:border-b-0 border-slate-200 flex flex-col p-4 space-y-4 shadow-sm shrink-0 z-10 overflow-y-visible lg:overflow-y-auto">
+
+        <!-- Busca de Endereço -->
+        <div class="bg-gradient-to-br from-orange-50 to-orange-100/50 rounded-xl p-4 border border-orange-200 shadow-sm">
+            <h2 class="text-xs font-bold text-orange-800 uppercase tracking-wider mb-2.5 flex items-center">
+                <svg class="w-4 h-4 mr-1.5 text-orange-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                </svg>
+                Buscar Endereço ou Localidade
+            </h2>
+            <div class="flex gap-2">
+                <input type="text" id="search-address-input" placeholder="Ex: Av. Paulista, 1000"
+                    class="w-full bg-white border border-orange-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 font-medium text-slate-800 shadow-inner">
+                <button onclick="searchAddress()"
+                    class="bg-orange-600 hover:bg-orange-500 text-white font-semibold text-xs px-4 py-2 rounded-md shadow-sm transition whitespace-nowrap">
+                    Buscar
+                </button>
+            </div>
+            <p id="search-error-msg" class="text-[11px] text-red-600 mt-1.5 hidden font-medium"></p>
+        </div>
+
+        <!-- Formulário Manual -->
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-200/60 shadow-sm">
+            <h2 class="text-xs font-bold text-slate-600 uppercase tracking-wider mb-3 flex items-center">
+                <svg class="w-4 h-4 mr-1.5 text-sky-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                </svg>
+                Ficha de Cadastro Manual
+            </h2>
+            <form id="station-form" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Código da Estação</label>
+                    <input type="text" id="form-code" placeholder="Ex: A814" required
+                        class="w-full bg-white border border-slate-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 shadow-inner">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Nome da Estação</label>
+                    <input type="text" id="form-name" placeholder="Ex: URUSSANGA" required
+                        class="w-full bg-white border border-slate-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 shadow-inner">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 mb-1">Latitude (G.D.)</label>
+                        <input type="text" id="form-lat" readonly placeholder="Clique no mapa"
+                            class="w-full bg-slate-100 border border-slate-200 text-slate-500 rounded-md px-3 py-1.5 text-sm font-mono cursor-not-allowed">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 mb-1">Longitude (G.D.)</label>
+                        <input type="text" id="form-lng" readonly placeholder="Clique no mapa"
+                            class="w-full bg-slate-100 border border-slate-200 text-slate-500 rounded-md px-3 py-1.5 text-sm font-mono cursor-not-allowed">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Altitude (metros)</label>
+                    <input type="number" step="0.01" id="form-alt" placeholder="Ex: 40.56" required
+                        class="w-full bg-white border border-slate-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium text-slate-800 shadow-inner">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Endereço OpenStreetMap</label>
+                    <textarea id="form-address" readonly rows="2"
+                        class="w-full bg-slate-100 border border-slate-200 text-slate-500 rounded-md px-3 py-1.5 text-xs cursor-not-allowed leading-relaxed shadow-inner"
+                        placeholder="O endereço aparecerá automaticamente após clicar no mapa..."></textarea>
+                </div>
+                <button type="submit"
+                    class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm py-2 rounded-md shadow-sm transition">
+                    Salvar Nova Estação
+                </button>
+            </form>
+        </div>
+
+        <!-- Importação, Exportação e GPS -->
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-200/60 shadow-sm space-y-3">
+            <h2 class="text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center">
+                <svg class="w-4 h-4 mr-1.5 text-sky-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10"/>
+                </svg>
+                Importação & Exportação Multi-Formato
+            </h2>
+
+            <div class="space-y-2">
+                <label class="block text-[11px] font-semibold text-slate-500">Importar base de dados do INMET</label>
+                <div class="flex flex-col space-y-2">
+                    <input type="file" id="csv-file" accept=".csv"
+                        class="block w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 file:cursor-pointer border border-slate-300 rounded-md bg-white p-1 transition shadow-inner">
+                    <button id="btn-import"
+                        class="w-full bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs py-1.5 rounded-md transition shadow-sm">
+                        Processar e Plotar Marcadores
+                    </button>
+                </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-200 grid grid-cols-2 gap-2">
+                <button onclick="exportToCSV()"
+                    class="w-full bg-slate-700 hover:bg-slate-600 text-white font-medium text-[11px] py-2 rounded-md transition flex items-center justify-center space-x-1 shadow-sm">
+                    <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    <span>Exportar CSV</span>
+                </button>
+                <button onclick="exportToKML()"
+                    class="w-full bg-slate-700 hover:bg-slate-600 text-white font-medium text-[11px] py-2 rounded-md transition flex items-center justify-center space-x-1 shadow-sm">
+                    <svg class="w-3.5 h-3.5 text-orange-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    </svg>
+                    <span>Exportar KML</span>
+                </button>
+            </div>
+
+            <!-- GPS + Bússola -->
+            <div class="pt-3 border-t border-slate-200 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-600">Minha Localização (GPS + Bússola):</span>
+                    <button id="btn-toggle-gps" onclick="toggleDeviceTracking()"
+                        class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white px-2.5 py-1 rounded text-xs transition font-medium"
+                        title="Ativar rastreamento GPS com azimute">
+                        <span id="gps-pill" class="flex items-center gap-1.5">
+                            <span id="gps-status-dot" class="w-2 h-2 rounded-full bg-red-500 shadow inline-block"></span>
+                            <span id="gps-status-text">Ativar GPS</span>
+                        </span>
+                    </button>
+                </div>
+                <!-- Painel de info GPS -->
+                <div id="gps-info-panel" class="hidden rounded-lg bg-slate-900 text-white text-[11px] font-mono p-2.5 space-y-1 shadow-inner">
+                    <div class="flex justify-between"><span class="text-slate-400">Latitude:</span><span id="gps-info-lat">—</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">Longitude:</span><span id="gps-info-lng">—</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">Precisão:</span><span id="gps-info-acc">—</span></div>
+                    <div class="flex justify-between items-center">
+                        <span class="text-slate-400">Azimute:</span>
+                        <span id="gps-info-hdg" class="text-orange-400 font-bold">—</span>
+                    </div>
+                    <div id="gps-compass-src" class="text-slate-500 text-[10px] text-right italic">Fonte: GPS speed heading</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="queue-status" class="hidden"></div>
+
+        <footer class="mt-auto pt-4 border-t border-slate-100 text-center text-[10px] text-slate-400 tracking-wider font-medium hidden lg:block">
+            Desenvolvido por COCTIG-CGPMI &amp; Pâmela, Taty &amp; Kleber
+        </footer>
+    </aside>
+
+    <!-- MAPA + TABELA -->
+    <section class="flex-1 flex flex-col min-h-0 bg-slate-100">
+        <div id="map" class="h-[45vh] lg:flex-[3] relative shadow-inner z-0 min-h-[300px] lg:min-h-[350px]"></div>
+
+        <div class="h-[45vh] lg:flex-[2] bg-white border-t border-slate-200 flex flex-col min-h-0 shadow-lg relative">
+            <div class="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between shadow-sm shrink-0">
+                <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center">
+                    <svg class="w-4 h-4 mr-1.5 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/>
+                    </svg>
+                    Registros Homologados do Sistema
+                </h3>
+                <span id="station-count" class="text-xs font-bold bg-slate-200 text-slate-700 px-2.5 py-0.5 rounded-full font-mono">0 estações</span>
+            </div>
+            <div class="flex-1 overflow-auto relative bg-slate-50/40">
+                <table class="w-full text-left border-collapse min-w-[800px] lg:min-w-[900px]">
+                    <thead class="bg-slate-100 text-[10px] uppercase font-bold text-slate-600 border-b border-slate-200 sticky top-0 z-10 shadow-sm tracking-wider">
+                        <tr>
+                            <th class="px-4 py-3 w-14 text-center">ID</th>
+                            <th class="px-4 py-3 w-28">Código</th>
+                            <th class="px-4 py-3 w-56">Nome da Estação</th>
+                            <th class="px-4 py-3 w-32">Latitude</th>
+                            <th class="px-4 py-3 w-32">Longitude</th>
+                            <th class="px-4 py-3 w-24">Altitude</th>
+                            <th class="px-4 py-3 text-left">Endereço OpenStreetMap (Nominatim)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body" class="divide-y divide-slate-100">
+                        <tr>
+                            <td colspan="7" class="px-6 py-12 text-center text-sm text-slate-400 italic">
+                                Nenhum registro ativo. Use a busca, clique no mapa para cadastrar manualmente ou importe um arquivo CSV estruturado.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+</main>
+
+<!-- ========== MODAL: CONFIRMAR DRAG ========== -->
+<div id="drag-confirm-modal" class="hidden fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm px-4">
+    <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-100 animate-fadeIn mx-2">
+        <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2 flex items-center">
+            <svg class="w-6 h-6 text-amber-500 mr-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+            Confirmar Alteração Geoespacial
+        </h3>
+        <p class="text-xs sm:text-sm text-slate-600 mb-4">
+            Você alterou graficamente a posição da estação <span id="drag-station-name" class="font-bold text-slate-800"></span>. Deseja redefinir os parâmetros espaciais deste registro?
+        </p>
+        <div class="bg-slate-50 border border-slate-200/60 rounded-lg p-3.5 mb-4 text-xs space-y-2 font-medium text-slate-600">
+            <div class="flex justify-between"><span class="text-slate-400">Coordenadas Anteriores:</span> <span id="drag-old-coords" class="font-mono"></span></div>
+            <div class="flex justify-between border-t border-slate-200/60 pt-2"><span class="text-slate-400">Novas Coordenadas:</span> <span id="drag-new-coords" class="font-mono text-sky-600 font-semibold"></span></div>
+            <div id="drag-altitude-loading" class="text-slate-400 flex items-center pt-1 border-t border-slate-200/60">
+                <svg class="animate-spin h-3 w-3 mr-1.5 text-sky-600" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Acessando altimetria digital...
+            </div>
+            <div id="drag-altitude-result" class="hidden flex justify-between border-t border-slate-200/60 pt-2">
+                <span class="text-slate-400">Nova Altitude Calculada:</span>
+                <span class="font-mono text-emerald-600 font-bold"><span id="drag-new-alt"></span> m</span>
+            </div>
+        </div>
+        <div class="flex space-x-3 justify-end">
+            <button id="btn-drag-cancel"
+                class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition">
+                Cancelar alteração
+            </button>
+            <button id="btn-drag-confirm"
+                class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-md transition">
+                Confirmar alteração
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ========== MODAL: AJUDA ========== -->
+<div id="help-modal" class="hidden fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm px-4">
+    <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full p-5 sm:p-6 border border-slate-100 max-h-[85vh] overflow-y-auto animate-fadeIn flex flex-col mx-2">
+        <div class="flex justify-between items-center border-b border-slate-200 pb-3 mb-4 shrink-0">
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 flex items-center">
+                <svg class="w-5 h-5 text-sky-500 mr-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
+                </svg>
+                Manual Operacional do Sistema SIG
+            </h3>
+            <button id="btn-close-help" class="text-slate-400 hover:text-slate-600 transition font-bold text-2xl leading-none">×</button>
+        </div>
+        <div class="space-y-4 text-xs sm:text-sm text-slate-600 overflow-y-auto pr-1 leading-relaxed">
+            <div>
+                <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">1. Registro Manual &amp; Controle de Erros</h4>
+                <p>Ao clicar em qualquer ponto do mapa ou realizar uma busca, um <strong>marcador de rascunho verde</strong> aparecerá. Clicando nele, você tem as opções de <strong>Manter</strong> para continuar preenchendo as informações ou <strong>Excluir</strong> caso tenha clicado por acidente.</p>
+            </div>
+            <div>
+                <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">2. Importação em Massa (CSV INMET) e Exportação KML</h4>
+                <p>O interpretador aceita o formato padrão brasileiro (ponto e vírgula <code>;</code> como delimitador e decimais com vírgula <code>,</code>). Além da saída em CSV estruturado, incluímos a exportação para <strong>KML</strong>, permitindo abrir sua base de estações diretamente no <strong>Google Earth</strong>.</p>
+            </div>
+            <div>
+                <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">3. Geolocalização em Tempo Real &amp; Azimute (Seta de Direção)</h4>
+                <p>Ao clicar em <strong>"Ativar GPS"</strong>, o sistema solicitará permissão de localização. Seu dispositivo será plotado no mapa com um <strong>marcador laranja pulsante</strong>. A <strong>seta aponta para o azimute atual</strong> (Norte = 0°, Leste = 90°, Sul = 180°, Oeste = 270°).</p>
+                <ul class="mt-1.5 ml-3 space-y-1 list-disc list-outside">
+                    <li><strong>iOS (Safari):</strong> Após ativar o GPS, um botão <em>"Permitir Bússola"</em> aparecerá — toque nele para liberar o acesso ao giroscópio/magnetômetro, necessário em versões recentes do iOS por segurança.</li>
+                    <li><strong>Android / Chrome:</strong> A bússola é habilitada automaticamente. Se o azimute não responder, verifique se o sensor de orientação está ativo nas configurações do dispositivo.</li>
+                    <li>Se a bússola não estiver disponível, a seta usará o <strong>heading de velocidade GPS</strong> quando em movimento.</li>
+                </ul>
+            </div>
+            <div>
+                <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">4. Arrastar Marcadores de Estação</h4>
+                <p>Os marcadores cadastrados podem ser <strong>arrastados</strong> para corrigir posição. Um diálogo confirmará as novas coordenadas e buscará automaticamente a nova altitude e endereço.</p>
+            </div>
+        </div>
+        <div class="border-t border-slate-200 pt-3 mt-4 flex justify-end shrink-0">
+            <button id="btn-close-help-footer"
+                class="px-5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-md text-xs sm:text-sm font-semibold shadow-sm transition">
+                Fechar Manual
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Banner de permissão de bússola iOS -->
+<div id="compass-banner" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-[9000] bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm">
+    <svg class="w-5 h-5 text-orange-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 0v4m0 12v-2M4.22 4.22l2.83 2.83M18.95 18.95l-2.83-2.83M2 12h4m12 0h4M4.22 19.78l2.83-2.83M18.95 5.05l-2.83 2.83"/>
+    </svg>
+    <span>Para ativar a bússola (iOS), toque aqui:</span>
+    <button id="btn-ios-compass" class="bg-orange-600 hover:bg-orange-500 text-white font-bold px-3 py-1 rounded-lg text-sm transition">
+        Permitir Bússola
+    </button>
+    <button onclick="document.getElementById('compass-banner').classList.add('hidden')" class="text-slate-400 hover:text-white ml-1 text-lg leading-none">×</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ============================================================
+//  INICIALIZAÇÃO DO MAPA LEAFLET
+// ============================================================
+const satelliteLayer = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { attribution: 'Imagem © Esri' }
+);
+const boundariesLabels = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+    { attribution: 'Divisões e Nomes © Esri' }
+);
+const transportationOverlay = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+    { attribution: 'Malha Rodoviária © Esri' }
+);
+
+const map = L.map('map', {
+    center: [-15.7801, -47.9292],
+    zoom: 4,
+    layers: [satelliteLayer, boundariesLabels, transportationOverlay]
+});
+
+const markerGroup = L.layerGroup().addTo(map);
+
+// ============================================================
+//  ESTADO GLOBAL
+// ============================================================
+let stations       = [];
+let stationMarkers = {};
+let draftMarker    = null;
+let pendingDrag    = null;
+let geocodeQueue   = [];
+let isProcessingQueue = false;
+let totalInQueue   = 0;
+
+// GPS / Bússola
+let deviceMarker     = null;
+let isTrackingDevice = false;
+let watchPositionId  = null;
+let currentHeading   = 0;       // graus, Norte = 0, sentido horário
+let compassSource    = 'none';  // 'absolute' | 'relative' | 'speed' | 'none'
+let orientationHandlerBound = false;
+
+// ============================================================
+//  ÍCONE DE RASCUNHO
+// ============================================================
+const draftIcon = L.icon({
+    iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+    iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
+});
+
+// ============================================================
+//  CLIQUE NO MAPA
+// ============================================================
+map.on('click', async function(e) {
+    if (e.originalEvent.target.classList.contains('leaflet-marker-icon')) return;
+
+    const lat = e.latlng.lat;
+    const lng = e.latlng.lng;
+
+    document.getElementById('form-lat').value     = lat.toFixed(6);
+    document.getElementById('form-lng').value     = lng.toFixed(6);
+    document.getElementById('form-alt').value     = '0';
+    document.getElementById('form-address').value = 'Buscando endereço na base OpenStreetMap Nominatim...';
+
+    if (draftMarker) {
+        draftMarker.setLatLng(e.latlng);
+    } else {
+        draftMarker = L.marker(e.latlng, { icon: draftIcon }).addTo(map);
+    }
+
+    const renderDraftPopup = (addrText) => {
+        const container = document.createElement('div');
+        container.className = 'p-1 font-sans text-slate-800 text-xs space-y-2';
+        container.innerHTML = `
+            <b class="text-emerald-600 text-xs block">Marcador de Rascunho</b>
+            <p class="text-[11px] text-slate-500 leading-tight">${addrText}</p>
+            <div class="grid grid-cols-2 gap-1.5 pt-1">
+                <button onclick="keepDraft()" class="bg-slate-200 hover:bg-slate-300 font-semibold py-1 rounded text-center text-slate-700 transition">Manter</button>
+                <button onclick="clearDraft()" class="bg-red-600 hover:bg-red-500 font-semibold py-1 rounded text-center text-white transition">Excluir</button>
+            </div>`;
+        draftMarker.bindPopup(container).openPopup();
+    };
+
+    renderDraftPopup('Buscando endereço...');
+    const address = await fetchAddress(lat, lng);
+    document.getElementById('form-address').value = address;
+    renderDraftPopup(address);
+});
+
+window.clearDraft = function() {
+    if (draftMarker) { map.removeLayer(draftMarker); draftMarker = null; }
+    document.getElementById('station-form').reset();
+};
+window.keepDraft = function() { if (draftMarker) draftMarker.closePopup(); };
+
+// ============================================================
+//  APIs EXTERNAS
+// ============================================================
+async function fetchAddress(lat, lng) {
+    try {
+        const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+            { headers: { 'Accept-Language': 'pt-BR', 'User-Agent': 'SIGEstacoesMeteorologicas/2.0' } }
+        );
+        if (res.ok) {
+            const data = await res.json();
+            return data.display_name || 'Logradouro não retornado pela base espacial.';
+        }
+    } catch(e) { console.error(e); }
+    return 'Endereço indisponível temporariamente.';
+}
+
+async function fetchElevation(lat, lng) {
+    try {
+        const res = await fetch(`https://api.open-elevation.com/v1/public?locations=${lat},${lng}`);
+        if (res.ok) {
+            const data = await res.json();
+            if (data?.results?.length > 0) return parseFloat(data.results[0].elevation).toFixed(2);
+        }
+    } catch(e) { console.warn(e); }
+    return null;
+}
+
+// ============================================================
+//  MARCADORES DE ESTAÇÕES
+// ============================================================
+function addStationMarker(station) {
+    const marker = L.marker([station.latitude, station.longitude], { draggable: true });
+
+    const refreshPopup = () => {
+        const container = document.createElement('div');
+        container.className = 'p-1 text-slate-800 font-sans';
+        container.innerHTML = `
+            <div class="font-bold text-sm text-slate-900 border-b border-slate-100 pb-1 mb-1.5 flex justify-between items-center">
+                <span>${station.nome}</span>
+                ${station.uf ? `<span class="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded text-[10px] font-bold">${station.uf}</span>` : ''}
+            </div>
+            <div class="text-[11px] space-y-1 text-slate-600">
+                <div><strong>Código:</strong> <span class="font-mono text-sky-600 font-semibold">${station.codigo}</span></div>
+                <div><strong>Latitude:</strong> <span class="font-mono">${station.latitude.toFixed(6)}</span></div>
+                <div><strong>Longitude:</strong> <span class="font-mono">${station.longitude.toFixed(6)}</span></div>
+                <div><strong>Altitude:</strong> <span class="font-mono">${station.altitude} m</span></div>
+                <div class="text-[10px] text-slate-500 italic pt-1 border-t border-slate-100 mt-1 max-w-[220px] leading-snug">${station.endereco}</div>
+            </div>
+            <div class="grid grid-cols-2 gap-2 mt-3">
+                <button onclick="stationMarkers[${station.id}].closePopup()"
+                    class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-1.5 rounded-md transition text-center">Manter</button>
+                <button onclick="deleteStation(${station.id})"
+                    class="bg-red-600 hover:bg-red-500 text-white text-xs font-semibold py-1.5 rounded-md transition text-center shadow-sm">Excluir</button>
+            </div>`;
+        marker.bindPopup(container);
+    };
+
+    refreshPopup();
+    marker.on('dragstart', () => { marker._oldLatLng = marker.getLatLng(); });
+    marker.on('dragend',   () => { showDragConfirmation(station.id, marker, marker._oldLatLng, marker.getLatLng()); });
+
+    stationMarkers[station.id] = marker;
+    markerGroup.addLayer(marker);
+    marker._refreshPopupContent = refreshPopup;
+}
+
+function deleteStation(id) {
+    const idx = stations.findIndex(s => s.id === id);
+    if (idx !== -1) {
+        if (stationMarkers[id]) { markerGroup.removeLayer(stationMarkers[id]); delete stationMarkers[id]; }
+        stations.splice(idx, 1);
+        renderTable();
+    }
+}
+
+// ============================================================
+//  DRAG CONFIRM
+// ============================================================
+function showDragConfirmation(stationId, marker, oldLatLng, newLatLng) {
+    const station = stations.find(s => s.id === stationId);
+    if (!station) return;
+
+    pendingDrag = { stationId, marker, oldLatLng, newLatLng, calculatedAlt: station.altitude };
+    document.getElementById('drag-station-name').textContent = `${station.nome} [${station.codigo}]`;
+    document.getElementById('drag-old-coords').textContent   = `${oldLatLng.lat.toFixed(6)}, ${oldLatLng.lng.toFixed(6)}`;
+    document.getElementById('drag-new-coords').textContent   = `${newLatLng.lat.toFixed(6)}, ${newLatLng.lng.toFixed(6)}`;
+
+    const loadingUi = document.getElementById('drag-altitude-loading');
+    const resultUi  = document.getElementById('drag-altitude-result');
+    const altText   = document.getElementById('drag-new-alt');
+
+    loadingUi.classList.remove('hidden');
+    resultUi.classList.add('hidden');
+    document.getElementById('drag-confirm-modal').classList.remove('hidden');
+
+    fetchElevation(newLatLng.lat, newLatLng.lng).then(elevation => {
+        loadingUi.classList.add('hidden');
+        resultUi.classList.remove('hidden');
+        if (elevation !== null) { pendingDrag.calculatedAlt = elevation; altText.textContent = elevation; }
+        else { altText.textContent = station.altitude + ' (Mantida)'; }
+    });
+}
+
+document.getElementById('btn-drag-cancel').addEventListener('click', () => {
+    if (pendingDrag) { pendingDrag.marker.setLatLng(pendingDrag.oldLatLng); document.getElementById('drag-confirm-modal').classList.add('hidden'); pendingDrag = null; }
+});
+
+document.getElementById('btn-drag-confirm').addEventListener('click', async () => {
+    if (pendingDrag) {
+        const { stationId, newLatLng, calculatedAlt } = pendingDrag;
+        const station = stations.find(s => s.id === stationId);
+        if (station) {
+            station.latitude  = newLatLng.lat;
+            station.longitude = newLatLng.lng;
+            station.altitude  = calculatedAlt;
+            station.endereco  = 'Buscando nova localização espacial...';
+            updateTableRowAndPopup(station);
+            const fullAddress = await fetchAddress(newLatLng.lat, newLatLng.lng);
+            station.endereco  = fullAddress;
+            updateTableRowAndPopup(station);
+        }
+        document.getElementById('drag-confirm-modal').classList.add('hidden');
+        pendingDrag = null;
+    }
+});
+
+function updateTableRowAndPopup(station) {
+    const addrCell = document.getElementById(`address-cell-${station.id}`);
+    const latCell  = document.getElementById(`lat-cell-${station.id}`);
+    const lngCell  = document.getElementById(`lng-cell-${station.id}`);
+    const altCell  = document.getElementById(`alt-cell-${station.id}`);
+    if (addrCell) { addrCell.textContent = station.endereco; addrCell.setAttribute('title', station.endereco); }
+    if (latCell)  latCell.textContent = station.latitude.toFixed(6);
+    if (lngCell)  lngCell.textContent = station.longitude.toFixed(6);
+    if (altCell)  altCell.textContent = station.altitude + ' m';
+    if (stationMarkers[station.id]?._refreshPopupContent) stationMarkers[station.id]._refreshPopupContent();
+}
+
+// ============================================================
+//  FORMULÁRIO DE CADASTRO
+// ============================================================
+document.getElementById('station-form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const code    = document.getElementById('form-code').value.trim();
+    const name    = document.getElementById('form-name').value.trim().toUpperCase();
+    const lat     = parseFloat(document.getElementById('form-lat').value);
+    const lng     = parseFloat(document.getElementById('form-lng').value);
+    const alt     = parseFloat(document.getElementById('form-alt').value) || 0;
+    const address = document.getElementById('form-address').value;
+
+    if (isNaN(lat) || isNaN(lng)) { alert('Erro: É necessário selecionar uma coordenada no mapa antes de salvar.'); return; }
+
+    const generatedId = stations.length > 0 ? Math.max(...stations.map(s => s.id)) + 1 : 1;
+    const newStation  = { id: generatedId, codigo: code, nome: name, latitude: lat, longitude: lng, altitude: alt, endereco: address };
+
+    stations.push(newStation);
+    addStationMarker(newStation);
+
+    if (draftMarker) { map.removeLayer(draftMarker); draftMarker = null; }
+    document.getElementById('station-form').reset();
+    renderTable();
+});
+
+// ============================================================
+//  BUSCA DE ENDEREÇO
+// ============================================================
+async function searchAddress() {
+    const input    = document.getElementById('search-address-input').value.trim();
+    const errorBox = document.getElementById('search-error-msg');
+    errorBox.classList.add('hidden');
+    if (!input) return;
+
+    try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(input)}&limit=1`);
+        if (res.ok) {
+            const data = await res.json();
+            if (data && data.length > 0) {
+                const target = data[0];
+                const lat    = parseFloat(target.lat);
+                const lng    = parseFloat(target.lon);
+
+                map.setView([lat, lng], 15);
+                document.getElementById('form-lat').value     = lat.toFixed(6);
+                document.getElementById('form-lng').value     = lng.toFixed(6);
+                document.getElementById('form-address').value = target.display_name;
+                document.getElementById('form-name').value    = (target.name || input.split(',')[0]).toUpperCase();
+                document.getElementById('form-alt').value     = '0';
+
+                if (draftMarker) draftMarker.setLatLng([lat, lng]);
+                else draftMarker = L.marker([lat, lng], { icon: draftIcon }).addTo(map);
+
+                const container = document.createElement('div');
+                container.className = 'p-1 font-sans text-slate-800 text-xs space-y-2';
+                container.innerHTML = `
+                    <b class="text-orange-600 text-xs block">Local Encontrado</b>
+                    <p class="text-[11px] text-slate-500 leading-tight">${target.display_name}</p>
+                    <div class="grid grid-cols-2 gap-1.5 pt-1">
+                        <button onclick="keepDraft()" class="bg-slate-200 hover:bg-slate-300 font-semibold py-1 rounded text-center transition">Manter</button>
+                        <button onclick="clearDraft()" class="bg-red-600 hover:bg-red-500 font-semibold py-1 rounded text-center text-white transition">Excluir</button>
+                    </div>`;
+                draftMarker.bindPopup(container).openPopup();
+            } else {
+                errorBox.textContent = 'Nenhum ponto localizado para este endereço.';
+                errorBox.classList.remove('hidden');
+            }
+        }
+    } catch(err) {
+        errorBox.textContent = 'Falha de rede ao conectar com o servidor.';
+        errorBox.classList.remove('hidden');
+    }
+}
+
+// ============================================================
+//  FILA DE GEOCODIFICAÇÃO
+// ============================================================
+function addToGeocodeQueue(stationId) {
+    if (geocodeQueue.length === 0) totalInQueue = 0;
+    geocodeQueue.push(stationId);
+    totalInQueue++;
+    updateQueueInterface();
+    if (!isProcessingQueue) executeNextQueueItem();
+}
+
+async function executeNextQueueItem() {
+    if (geocodeQueue.length === 0) { isProcessingQueue = false; updateQueueInterface(); return; }
+    isProcessingQueue = true;
+    const targetId      = geocodeQueue.shift();
+    updateQueueInterface();
+    const targetStation = stations.find(s => s.id === targetId);
+    if (targetStation) {
+        const lookupAddress = await fetchAddress(targetStation.latitude, targetStation.longitude);
+        targetStation.endereco = lookupAddress;
+        updateTableRowAndPopup(targetStation);
+    }
+    setTimeout(executeNextQueueItem, 1500);
+}
+
+function updateQueueInterface() {
+    const block = document.getElementById('queue-status');
+    if (!block) return;
+    if (geocodeQueue.length > 0) {
+        block.classList.remove('hidden');
+        const processed = totalInQueue - geocodeQueue.length;
+        const percent   = Math.round((processed / totalInQueue) * 100);
+        block.innerHTML = `
+            <div class="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 space-y-2 shadow-sm">
+                <div class="flex items-center justify-between font-semibold">
+                    <span class="flex items-center">
+                        <svg class="animate-spin h-3.5 w-3.5 mr-2 text-sky-600" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Traduzindo Coordenadas...
+                    </span>
+                    <span class="font-mono">${processed}/${totalInQueue}</span>
+                </div>
+                <div class="w-full bg-sky-200 rounded-full h-1.5 shadow-inner">
+                    <div class="bg-sky-600 h-1.5 rounded-full transition-all duration-300" style="width:${percent}%"></div>
+                </div>
+            </div>`;
+    } else { block.classList.add('hidden'); }
+}
+
+// ============================================================
+//  IMPORTAÇÃO CSV
+// ============================================================
+document.getElementById('btn-import').addEventListener('click', function() {
+    const input = document.getElementById('csv-file');
+    const file  = input.files[0];
+    if (!file) { alert('Anexe um arquivo no formato .csv antes de rodar a importação.'); return; }
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        const text    = e.target.result;
+        const lines   = text.split(/\r?\n/);
+        if (lines.length === 0 || !lines[0]) return;
+
+        const headers   = lines[0].split(';').map(h => h.trim().replace(/^"|"$/g, ''));
+        const mapIndex  = (name) => headers.findIndex(h => h.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") === name);
+
+        const idxNome   = mapIndex('nome');
+        const idxCodigo = mapIndex('codigo');
+        const idxLat    = mapIndex('latitude');
+        const idxLng    = mapIndex('longitude');
+        const idxAlt    = mapIndex('altitude');
+        const idxUF     = mapIndex('uf');
+
+        if (idxNome === -1 || idxLat === -1 || idxLng === -1) { alert('Erro Estrutural: Colunas essenciais não localizadas no cabeçalho.'); return; }
+
+        let batchId = stations.length > 0 ? Math.max(...stations.map(s => s.id)) + 1 : 1;
+        const newlyImportedMarkers = [];
+
+        for (let i = 1; i < lines.length; i++) {
+            if (!lines[i].trim()) continue;
+            const columns = lines[i].split(';');
+            const sanitize = (val) => val ? val.trim().replace(/^"|"$/g, '') : '';
+
+            const nome   = sanitize(columns[idxNome]).toUpperCase();
+            const codigo = idxCodigo !== -1 ? sanitize(columns[idxCodigo]) : `REG-${i}`;
+            const latStr = sanitize(columns[idxLat]);
+            const lngStr = sanitize(columns[idxLng]);
+            const altStr = idxAlt !== -1 ? sanitize(columns[idxAlt]) : '0';
+            const uf     = idxUF  !== -1 ? sanitize(columns[idxUF])  : '';
+
+            if (!nome || !latStr || !lngStr) continue;
+            const parsedLat = parseFloat(latStr.replace(',', '.'));
+            const parsedLng = parseFloat(lngStr.replace(',', '.'));
+            const parsedAlt = parseFloat(altStr.replace(',', '.')) || 0;
+            if (isNaN(parsedLat) || isNaN(parsedLng)) continue;
+
+            const stationObj = { id: batchId++, codigo, nome, latitude: parsedLat, longitude: parsedLng, altitude: parsedAlt, uf, endereco: 'Aguardando processamento na fila...' };
+            stations.push(stationObj);
+            addStationMarker(stationObj);
+            newlyImportedMarkers.push(stationMarkers[stationObj.id]);
+            addToGeocodeQueue(stationObj.id);
+        }
+
+        renderTable();
+        if (newlyImportedMarkers.length > 0) {
+            const featureGroup = L.featureGroup(newlyImportedMarkers);
+            map.fitBounds(featureGroup.getBounds().pad(0.08));
+        }
+        alert(`Sucesso! ${newlyImportedMarkers.length} registros injetados no sistema.`);
+        input.value = '';
+    };
+    reader.readAsText(file, 'utf-8');
+});
+
+// ============================================================
+//  EXPORTAÇÕES
+// ============================================================
+function exportToCSV() {
+    if (stations.length === 0) return alert('A base de dados interna está vazia.');
+    let csvText = 'ID;Código da Estação;Nome da Estação;Latitude;Longitude;Altitude;Endereço OpenStreetMap\r\n';
+    stations.forEach(s => {
+        const esc = (t) => `"${t.toString().replace(/"/g, '""')}"`;
+        csvText += `${s.id};${esc(s.codigo)};${esc(s.nome)};${s.latitude.toString().replace('.', ',')};${s.longitude.toString().replace('.', ',')};${s.altitude.toString().replace('.', ',')};${esc(s.endereco)}\r\n`;
+    });
+    triggerDownload(csvText, `sig_export_${new Date().toISOString().slice(0,10)}.csv`, 'text/csv;charset=utf-8;');
+}
+
+function exportToKML() {
+    if (stations.length === 0) return alert('A base de dados interna está vazia.');
+    let kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n  <Document>\n    <name>Estações Meteorológicas Homologadas</name>\n    <Style id="meteorPin">\n      <IconStyle>\n        <color>ff0000ff</color>\n        <scale>1.2</scale>\n        <Icon><href>http://maps.google.com/mapfiles/kml/paddle/red-circle.png</href></Icon>\n      </IconStyle>\n    </Style>\n`;
+    stations.forEach(s => {
+        kml += `    <Placemark>\n      <name>${s.codigo} - ${s.nome}</name>\n      <description><![CDATA[\n        <p><strong>Estação:</strong> ${s.nome}</p>\n        <p><strong>Altitude:</strong> ${s.altitude} m</p>\n        <p><strong>Endereço:</strong> ${s.endereco}</p>\n      ]]></description>\n      <styleUrl>#meteorPin</styleUrl>\n      <Point><coordinates>${s.longitude},${s.latitude},${s.altitude}</coordinates></Point>\n    </Placemark>\n`;
+    });
+    kml += `  </Document>\n</kml>`;
+    triggerDownload(kml, `sig_export_${new Date().toISOString().slice(0,10)}.kml`, 'application/vnd.google-earth.kml+xml;charset=utf-8;');
+}
+
+function triggerDownload(content, filename, mime) {
+    const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), content], { type: mime });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+// ============================================================
+//  TABELA
+// ============================================================
+function renderTable() {
+    const body    = document.getElementById('table-body');
+    const counter = document.getElementById('station-count');
+    if (!body) return;
+
+    body.innerHTML = '';
+    counter.textContent = `${stations.length} ${stations.length === 1 ? 'estação' : 'estações'}`;
+
+    if (stations.length === 0) {
+        body.innerHTML = `<tr><td colspan="7" class="px-6 py-12 text-center text-sm text-slate-400 italic">Nenhum registro ativo. Use a busca ou clique no mapa para cadastrar manualmente.</td></tr>`;
+        return;
+    }
+
+    stations.forEach(s => {
+        const row = document.createElement('tr');
+        row.className = 'hover:bg-sky-50/70 cursor-pointer transition border-b border-slate-100 text-xs text-slate-700 font-medium';
+        row.onclick   = () => focusStationOnMap(s.id);
+        row.innerHTML = `
+            <td class="px-4 py-3 text-center font-bold text-slate-400 bg-slate-50/40">${s.id}</td>
+            <td class="px-4 py-3 font-bold text-sky-600 font-mono">${s.codigo}</td>
+            <td class="px-4 py-3 text-slate-900 font-semibold truncate max-w-[200px]" title="${s.nome}">${s.nome}</td>
+            <td id="lat-cell-${s.id}"     class="px-4 py-3 font-mono text-slate-500">${s.latitude.toFixed(6)}</td>
+            <td id="lng-cell-${s.id}"     class="px-4 py-3 font-mono text-slate-500">${s.longitude.toFixed(6)}</td>
+            <td id="alt-cell-${s.id}"     class="px-4 py-3 font-mono text-slate-600">${s.altitude} m</td>
+            <td id="address-cell-${s.id}" class="px-4 py-3 max-w-[320px] truncate text-slate-400 font-normal italic" title="${s.endereco}">${s.endereco}</td>`;
+        body.appendChild(row);
+    });
+}
+
+function focusStationOnMap(id) {
+    const s = stations.find(s => s.id === id);
+    if (s && stationMarkers[id]) {
+        map.setView([s.latitude, s.longitude], 16, { animate: true, duration: 0.5 });
+        stationMarkers[id].openPopup();
+        document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+    }
+}
+
+// ============================================================
+//  GPS + BÚSSOLA — IMPLEMENTAÇÃO CORRIGIDA
+// ============================================================
+
+/**
+ * Cria (ou atualiza) o divIcon do marcador de dispositivo.
+ * O ícone tem:
+ *  - pulso (anel laranja animado)
+ *  - ponto central (círculo laranja)
+ *  - seta apontando para o azimute
+ *
+ * A rotação é aplicada diretamente no elemento .device-arrow via CSS,
+ * com transform-origin na base da seta (coincide com o centro do marcador).
+ */
+function buildDeviceIcon(heading) {
+    return L.divIcon({
+        className: '',          // limpa classe padrão do Leaflet
+        html: `
+            <div class="device-marker-wrap" style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
+                <div class="device-pulse"></div>
+                <div class="device-arrow" id="live-device-arrow" style="
+                    position:absolute;
+                    width:0;height:0;
+                    border-left:7px solid transparent;
+                    border-right:7px solid transparent;
+                    border-bottom:20px solid #ea580c;
+                    filter:drop-shadow(0 2px 3px rgba(0,0,0,0.45));
+                    transform-origin:50% 100%;
+                    transform: translateY(-18px) rotate(${heading}deg);
+                    transition:transform 0.2s ease-out;
+                "></div>
+                <div class="device-dot"></div>
+            </div>`,
+        iconSize:   [40, 40],
+        iconAnchor: [20, 20],
+        popupAnchor:[0, -22]
+    });
+}
+
+/** Atualiza apenas o elemento DOM da seta sem recriar o marker inteiro */
+function applyHeadingToArrow(heading) {
+    const arrow = document.getElementById('live-device-arrow');
+    if (arrow) {
+        arrow.style.transform = `translateY(-18px) rotate(${heading}deg)`;
+    }
+}
+
+/** Atualiza o painel de informações de GPS na sidebar */
+function updateGpsInfoPanel(lat, lng, accuracy, heading, source) {
+    document.getElementById('gps-info-lat').textContent = lat.toFixed(6) + '°';
+    document.getElementById('gps-info-lng').textContent = lng.toFixed(6) + '°';
+    document.getElementById('gps-info-acc').textContent = accuracy ? Math.round(accuracy) + ' m' : '—';
+    document.getElementById('gps-info-hdg').textContent = Math.round(heading) + '°';
+    const srcMap = { absolute: 'Bússola absoluta (mag.)', relative: 'Giroscópio (relativo)', speed: 'Heading de velocidade GPS', none: 'Sem sensor de orientação' };
+    document.getElementById('gps-compass-src').textContent = 'Fonte: ' + (srcMap[source] || source);
+}
+
+/** Atualiza a posição do marcador do dispositivo */
+function updateDevicePosition(pos) {
+    const lat      = pos.coords.latitude;
+    const lng      = pos.coords.longitude;
+    const accuracy = pos.coords.accuracy;
+
+    // Se o browser fornecer heading de velocidade GPS, use como fallback
+    if (pos.coords.heading !== null && pos.coords.heading !== undefined && !isNaN(pos.coords.heading) && compassSource === 'none') {
+        currentHeading = pos.coords.heading;
+        compassSource  = 'speed';
+    }
+
+    // Atualiza status
+    document.getElementById('gps-status-dot').className  = 'w-2 h-2 rounded-full bg-emerald-400 shadow gps-dot-anim inline-block';
+    document.getElementById('gps-status-text').textContent = 'Rastreando';
+    document.getElementById('gps-info-panel').classList.remove('hidden');
+    updateGpsInfoPanel(lat, lng, accuracy, currentHeading, compassSource);
+
+    if (!deviceMarker) {
+        deviceMarker = L.marker([lat, lng], { icon: buildDeviceIcon(currentHeading), zIndexOffset: 1000 }).addTo(map);
+        map.setView([lat, lng], 16);
+    } else {
+        deviceMarker.setLatLng([lat, lng]);
+        applyHeadingToArrow(currentHeading);
+    }
+
+    // Atualiza popup
+    deviceMarker.bindPopup(`
+        <div class="text-xs font-sans text-center min-w-[160px]">
+            <b class="text-orange-600 block text-xs mb-1">Seu Dispositivo</b>
+            <span class="text-slate-500 font-mono text-[10px]">Lat: ${lat.toFixed(5)}<br>Lng: ${lng.toFixed(5)}</span><br>
+            <span class="text-slate-700 font-semibold block mt-1">Azimute: ${Math.round(currentHeading)}°</span>
+            <span class="text-slate-400 text-[10px]">Precisão: ±${Math.round(accuracy)} m</span>
+        </div>`);
+}
+
+/** Handler de orientação do dispositivo (bússola) */
+function handleDeviceOrientation(e) {
+    let heading = null;
+
+    // iOS: webkitCompassHeading é o azimute verdadeiro em graus (Norte = 0)
+    if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) {
+        heading = e.webkitCompassHeading;
+        compassSource = 'absolute';
+    }
+    // deviceorientationabsolute: alpha é a rotação em relação ao Norte magnético
+    else if (e.isTrusted && e.absolute === true && e.alpha !== null) {
+        // alpha aumenta anti-horário; para azimute basta converter
+        heading = (360 - e.alpha) % 360;
+        compassSource = 'absolute';
+    }
+    // Fallback: deviceorientation não-absoluta — menos confiável
+    else if (e.alpha !== null && e.alpha !== undefined) {
+        heading = (360 - e.alpha) % 360;
+        compassSource = 'relative';
+    }
+
+    if (heading !== null && !isNaN(heading)) {
+        currentHeading = heading;
+        applyHeadingToArrow(currentHeading);
+
+        // Atualiza display no painel
+        const hdgEl = document.getElementById('gps-info-hdg');
+        if (hdgEl) hdgEl.textContent = Math.round(currentHeading) + '°';
+        const srcEl = document.getElementById('gps-compass-src');
+        const srcMap = { absolute: 'Bússola absoluta (mag.)', relative: 'Giroscópio (relativo)', speed: 'Heading de velocidade GPS', none: 'Sem sensor de orientação' };
+        if (srcEl) srcEl.textContent = 'Fonte: ' + (srcMap[compassSource] || compassSource);
+    }
+}
+
+/** Registra os listeners de orientação */
+function registerOrientationListeners() {
+    if (orientationHandlerBound) return;
+    orientationHandlerBound = true;
+
+    // Prioridade 1: evento absoluto (Android Chrome, Firefox)
+    if ('ondeviceorientationabsolute' in window) {
+        window.addEventListener('deviceorientationabsolute', handleDeviceOrientation, true);
+    }
+    // Prioridade 2: evento padrão (inclui iOS com webkitCompassHeading)
+    if ('ondeviceorientation' in window) {
+        window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+    }
+}
+
+/**
+ * iOS 13+ exige permissão explícita via DeviceOrientationEvent.requestPermission()
+ * Esse botão aparece no banner inferior quando detectado
+ */
+async function requestIOSCompassPermission() {
+    try {
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            const permission = await DeviceOrientationEvent.requestPermission();
+            if (permission === 'granted') {
+                registerOrientationListeners();
+                document.getElementById('compass-banner').classList.add('hidden');
+            } else {
+                alert('Permissão negada. A seta de azimute não estará disponível.');
+                document.getElementById('compass-banner').classList.add('hidden');
+            }
+        }
+    } catch(err) {
+        console.warn('Falha ao requisitar permissão de orientação:', err);
+    }
+}
+
+document.getElementById('btn-ios-compass').addEventListener('click', requestIOSCompassPermission);
+
+/** Liga/desliga o rastreamento de GPS */
+function toggleDeviceTracking() {
+    const dot  = document.getElementById('gps-status-dot');
+    const text = document.getElementById('gps-status-text');
+
+    if (isTrackingDevice) {
+        // --- DESLIGAR ---
+        if (watchPositionId !== null) navigator.geolocation.clearWatch(watchPositionId);
+        if (deviceMarker) { map.removeLayer(deviceMarker); deviceMarker = null; }
+
+        // Remove listeners de orientação
+        window.removeEventListener('deviceorientationabsolute', handleDeviceOrientation, true);
+        window.removeEventListener('deviceorientation',         handleDeviceOrientation, true);
+        orientationHandlerBound = false;
+        compassSource = 'none';
+
+        isTrackingDevice = false;
+        watchPositionId  = null;
+
+        dot.className   = 'w-2 h-2 rounded-full bg-red-500 shadow inline-block';
+        text.textContent = 'Ativar GPS';
+        document.getElementById('gps-info-panel').classList.add('hidden');
+
+    } else {
+        // --- LIGAR ---
+        if (!navigator.geolocation) {
+            alert('A API de geolocalização não é suportada por este aparelho.');
+            return;
+        }
+
+        dot.className   = 'w-2 h-2 rounded-full bg-yellow-400 shadow inline-block';
+        text.textContent = 'Buscando Fix...';
+
+        watchPositionId = navigator.geolocation.watchPosition(
+            updateDevicePosition,
+            (err) => {
+                let msg = 'Erro de GPS.';
+                if (err.code === 1) msg = 'Permissão de localização negada.';
+                else if (err.code === 2) msg = 'Sinal de GPS indisponível.';
+                else if (err.code === 3) msg = 'Tempo limite de GPS esgotado.';
+                alert(msg + ' O rastreamento foi interrompido.');
+                toggleDeviceTracking(); // reverte estado
+            },
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        );
+        isTrackingDevice = true;
+
+        // iOS 13+ — verifica se precisa de permissão explícita para orientação
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            // Exibe banner para o usuário tocar (user gesture obrigatório no iOS)
+            document.getElementById('compass-banner').classList.remove('hidden');
+        } else {
+            // Android / outros navegadores — registra diretamente
+            registerOrientationListeners();
+        }
+    }
+}
+
+// ============================================================
+//  MODAIS DE AJUDA
+// ============================================================
+const helpModal = document.getElementById('help-modal');
+document.getElementById('btn-help').addEventListener('click', () => helpModal.classList.remove('hidden'));
+document.getElementById('btn-close-help').addEventListener('click', () => helpModal.classList.add('hidden'));
+document.getElementById('btn-close-help-footer').addEventListener('click', () => helpModal.classList.add('hidden'));
+window.addEventListener('click', (e) => { if (e.target === helpModal) helpModal.classList.add('hidden'); });
+
+// Enter na busca
+document.getElementById('search-address-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAddress(); });
+
+// Inicializa tabela
+renderTable();
+</script>
+</body>
+</html>
