@@ -50,20 +50,19 @@
             box-shadow: 0 2px 6px rgba(0,0,0,0.5);
         }
 
-        /* Seta apontando para o azimute */
+        /* Seta apontando para o azimute (triângulo aponta para BAIXO em repouso;
+           a rotação do heading a orienta corretamente no mapa) */
         .device-arrow {
             position: absolute;
             width: 0;
             height: 0;
             border-left: 7px solid transparent;
             border-right: 7px solid transparent;
-            border-bottom: 20px solid #ea580c;
+            border-top: 20px solid #ea580c;   /* triângulo aponta para baixo */
             filter: drop-shadow(0 2px 3px rgba(0,0,0,0.45));
-            /* Seta começa apontando para CIMA (Norte = 0°).
-               translateY(-18px) = deslocamos a seta para cima do centro */
-            transform-origin: 50% 100%; /* pivô na base da seta (≈ centro do marcador) */
-            transform: translateY(-18px) rotate(0deg);
-            transition: transform 0.2s ease-out;
+            transform-origin: 50% 0%;         /* pivô no topo da seta (≈ centro do marcador) */
+            transform: translateY(10px) rotate(0deg);
+            transition: transform 0.25s ease-out;
         }
 
         @keyframes pulse-ring {
@@ -919,15 +918,28 @@ function focusStationOnMap(id) {
 //  GPS + BÚSSOLA — IMPLEMENTAÇÃO CORRIGIDA
 // ============================================================
 
+// Fator de suavização do heading (low-pass filter): 0 = travado, 1 = sem filtro
+// 0.15 elimina tremulação mantendo resposta razoável
+const HEADING_ALPHA = 0.15;
+let smoothedHeading = 0;
+let headingInitialized = false;
+
+/** Aplica filtro de média móvel exponencial ao heading para estabilizar a seta */
+function smoothHeading(raw) {
+    if (!headingInitialized) { smoothedHeading = raw; headingInitialized = true; return raw; }
+    // Lida com a descontinuidade 0°/360°
+    let delta = raw - smoothedHeading;
+    if (delta >  180) delta -= 360;
+    if (delta < -180) delta += 360;
+    smoothedHeading = (smoothedHeading + HEADING_ALPHA * delta + 360) % 360;
+    return smoothedHeading;
+}
+
 /**
  * Cria (ou atualiza) o divIcon do marcador de dispositivo.
- * O ícone tem:
- *  - pulso (anel laranja animado)
- *  - ponto central (círculo laranja)
- *  - seta apontando para o azimute
- *
- * A rotação é aplicada diretamente no elemento .device-arrow via CSS,
- * com transform-origin na base da seta (coincide com o centro do marcador).
+ * Triângulo CSS com border-top aponta para BAIXO em repouso (heading=0).
+ * Com transform-origin no topo e translateY positivo, a seta fica
+ * abaixo do ponto central e aponta para o azimute oposto — direção de deslocamento.
  */
 function buildDeviceIcon(heading) {
     return L.divIcon({
@@ -940,11 +952,11 @@ function buildDeviceIcon(heading) {
                     width:0;height:0;
                     border-left:7px solid transparent;
                     border-right:7px solid transparent;
-                    border-bottom:20px solid #ea580c;
+                    border-top:20px solid #ea580c;
                     filter:drop-shadow(0 2px 3px rgba(0,0,0,0.45));
-                    transform-origin:50% 100%;
-                    transform: translateY(-18px) rotate(${heading}deg);
-                    transition:transform 0.2s ease-out;
+                    transform-origin:50% 0%;
+                    transform: translateY(10px) rotate(${heading}deg);
+                    transition:transform 0.25s ease-out;
                 "></div>
                 <div class="device-dot"></div>
             </div>`,
@@ -958,7 +970,7 @@ function buildDeviceIcon(heading) {
 function applyHeadingToArrow(heading) {
     const arrow = document.getElementById('live-device-arrow');
     if (arrow) {
-        arrow.style.transform = `translateY(-18px) rotate(${heading}deg)`;
+        arrow.style.transform = `translateY(10px) rotate(${heading}deg)`;
     }
 }
 
@@ -980,7 +992,7 @@ function updateDevicePosition(pos) {
 
     // Se o browser fornecer heading de velocidade GPS, use como fallback
     if (pos.coords.heading !== null && pos.coords.heading !== undefined && !isNaN(pos.coords.heading) && compassSource === 'none') {
-        currentHeading = pos.coords.heading;
+        currentHeading = smoothHeading(pos.coords.heading);
         compassSource  = 'speed';
     }
 
@@ -1030,7 +1042,7 @@ function handleDeviceOrientation(e) {
     }
 
     if (heading !== null && !isNaN(heading)) {
-        currentHeading = heading;
+        currentHeading = smoothHeading(heading);
         applyHeadingToArrow(currentHeading);
 
         // Atualiza display no painel
@@ -1095,6 +1107,8 @@ function toggleDeviceTracking() {
         window.removeEventListener('deviceorientation',         handleDeviceOrientation, true);
         orientationHandlerBound = false;
         compassSource = 'none';
+        headingInitialized = false;
+        smoothedHeading = 0;
 
         isTrackingDevice = false;
         watchPositionId  = null;
