@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>SIG - Cadastro de Estações, Rotas Estruturadas & Altimetria SRTM</title>
+    <title>SIG - Sistema de Informação Geoespacial, Rotas & Altimetria SRTM</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
@@ -49,14 +49,14 @@
         }
 
         @keyframes pulse-ring {
-            0%   { transform: scale(0.4); opacity: 0.8; }
-            80%  { transform: scale(1.8); opacity: 0; }
+            0% { transform: scale(0.4); opacity: 0.8; }
+            80% { transform: scale(1.8); opacity: 0; }
             100% { transform: scale(1.8); opacity: 0; }
         }
 
         @keyframes fadeIn {
             from { opacity: 0; transform: scale(0.97); }
-            to   { opacity: 1; transform: scale(1); }
+            to { opacity: 1; transform: scale(1); }
         }
         .animate-fadeIn { animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
@@ -73,7 +73,7 @@
             color: #334155;
         }
 
-        /* Estrutura flutuante de sugestões de busca */
+        /* Estrutura flutuante das sugestões de rotas */
         .search-suggestions-box {
             position: absolute;
             z-index: 9999;
@@ -265,6 +265,8 @@
                 </div>
             </div>
         </div>
+        
+        <div id="queue-status" class="hidden"></div>
     </aside>
 
     <section class="flex-1 flex flex-col min-h-0 bg-slate-100">
@@ -287,7 +289,7 @@
                             <th class="px-4 py-3 w-32">Latitude</th>
                             <th class="px-4 py-3 w-32">Longitude</th>
                             <th class="px-4 py-3 w-24">Altitude</th>
-                            <th class="px-4 py-3 text-left">Endereço Nominatim</th>
+                            <th class="px-4 py-3 text-left">Endereço OpenStreetMap (Nominatim)</th>
                         </tr>
                     </thead>
                     <tbody id="table-body" class="divide-y divide-slate-100">
@@ -305,16 +307,33 @@
 
 <div id="drag-confirm-modal" class="hidden fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm px-4">
     <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-100 animate-fadeIn mx-2">
-        <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2 flex items-center">Ajuste de Coordenadas (SRTM)</h3>
-        <p class="text-xs sm:text-sm text-slate-600 mb-4">Deseja atualizar a altimetria orbital deste ponto?</p>
+        <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2 flex items-center">
+            <svg class="w-6 h-6 text-amber-500 mr-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+            Confirmar Alteração Geoespacial
+        </h3>
+        <p class="text-xs sm:text-sm text-slate-600 mb-4">
+            Você alterou graficamente a posição da estação <span id="drag-station-name" class="font-bold text-slate-800"></span>. Deseja redefinir os parâmetros espaciais deste registro?
+        </p>
         <div class="bg-slate-50 border border-slate-200/60 rounded-lg p-3.5 mb-4 text-xs space-y-2 font-medium text-slate-600">
             <div class="flex justify-between"><span class="text-slate-400">Coordenadas Anteriores:</span> <span id="drag-old-coords" class="font-mono"></span></div>
             <div class="flex justify-between border-t border-slate-200/60 pt-2"><span class="text-slate-400">Novas Coordenadas:</span> <span id="drag-new-coords" class="font-mono text-sky-600 font-semibold"></span></div>
-            <div id="drag-altitude-result" class="flex justify-between border-t border-slate-200/60 pt-2"><span class="text-slate-400">Nova Altitude SRTM:</span> <span class="font-mono text-emerald-600 font-bold"><span id="drag-new-alt">---</span> m</span></div>
+            <div id="drag-altitude-loading" class="text-slate-400 flex items-center pt-1 border-t border-slate-200/60">
+                <svg class="animate-spin h-3 w-3 mr-1.5 text-sky-600" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Acessando barramento altimétrico SRTM...
+            </div>
+            <div id="drag-altitude-result" class="hidden flex justify-between border-t border-slate-200/60 pt-2">
+                <span class="text-slate-400">Nova Altitude SRTM:</span> 
+                <span class="font-mono text-emerald-600 font-bold"><span id="drag-new-alt">---</span> m</span>
+            </div>
         </div>
         <div class="flex space-x-3 justify-end">
-            <button id="btn-drag-cancel" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition">Cancelar</button>
-            <button id="btn-drag-confirm" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-md transition">Confirmar</button>
+            <button id="btn-drag-cancel" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition">Cancelar alteração</button>
+            <button id="btn-drag-confirm" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-md transition">Confirmar alteração</button>
         </div>
     </div>
 </div>
@@ -333,7 +352,7 @@
         <div class="space-y-4 text-xs sm:text-sm text-slate-600 overflow-y-auto pr-1 leading-relaxed">
             <div>
                 <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">1. Registro Manual &amp; Controle de Erros</h4>
-                <p>Ao clicar em qualquer ponto do mapa ou realizar uma busca, um <strong>marcador de rascunho verde</strong> aparecerá. Clicando nele, você tem as opções de <strong>Manter</strong> para continuar preenchendo as informações ou <strong>Excluir</strong> caso tenha clicado por acidente.</p>
+                <p>Ao clicar em qualquer ponto do mapa ou realizar uma busca, um <strong>marcador de rascunho verde</strong> aparecerá. Clicando nele, você tem as opções de <strong>Manter</strong> para continuing preenchendo as informações ou <strong>Excluir</strong> caso tenha clicado por acidente.</p>
             </div>
             <div>
                 <h4 class="font-bold text-slate-800 text-xs sm:text-sm mb-1">2. Importação em Massa (CSV INMET) e Exportação KML</h4>
@@ -376,7 +395,7 @@
 //  INICIALIZAÇÃO DO MAPA BASE (OPENTOPOMAP + SRTM)
 // ============================================================
 const topoLayer = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-    maxZoom: 17, attribution: 'MDT: SRTM | Cartografia: © OpenTopoMap'
+    maxZoom: 17, attribution: 'MDT: SRTM | Cartografia: © OpenTopoMap, CC-BY-SA'
 });
 const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Esri' });
 
@@ -400,6 +419,11 @@ let watchPositionId = null;
 
 let originLatLngObj = null;
 let destLatLngObj = null;
+
+// Fila interna de geocodificação em lote
+let geocodeQueue = [];
+let isProcessingQueue = false;
+let totalInQueue = 0;
 
 // ============================================================
 //  ROTEAMENTO INTERATIVO (LEAFLET ROUTING MACHINE)
@@ -439,7 +463,7 @@ function fetchAddressReverse(latLng, targetInputId) {
 }
 
 // ============================================================
-//  MECANISMO DE AUTOCOMPLETE BASEADO NA CAMADA DE BUSCA NATIVA
+//  MECANISMO DE AUTOCOMPLETE DA ROTAS
 // ============================================================
 function setupNativeSearchAutocomplete(inputId, suggestionsId, type) {
     const inputEl = document.getElementById(inputId);
@@ -538,7 +562,7 @@ function calculateRoute() {
 }
 
 // ============================================================
-//  CADASTRO INDIVIDUAL E LEITURA SRTM
+//  CADASTRO INDIVIDUAL E LEITURA REVERSA DE ENDEREÇO OSM
 // ============================================================
 map.on('click', async function(e) {
     if (e.originalEvent.target.classList.contains('leaflet-marker-icon')) return;
@@ -557,7 +581,7 @@ map.on('click', async function(e) {
         iconSize: [25, 41], iconAnchor: [12, 41]
     }) }).addTo(map);
 
-    let currentAddr = 'Buscando logradouro...';
+    let currentAddr = 'Buscando logradouro OpenStreetMap...';
     let currentAlt  = 'Processando SRTM...';
 
     const renderDraftPopup = () => {
@@ -608,8 +632,12 @@ window.clearDraft = function() {
 };
 window.keepDraft = function() { if (draftMarker) draftMarker.closePopup(); };
 
+// ============================================================
+//  MARCADORES E AJUSTE GRÁFICO (DRAG)
+// ============================================================
 function addStationMarker(station) {
     const marker = L.marker([station.latitude, station.longitude], { draggable: true });
+    
     const refreshPopup = () => {
         marker.bindPopup(`
             <div class="p-1 text-xs space-y-1">
@@ -623,11 +651,15 @@ function addStationMarker(station) {
                 </div>
             </div>`);
     };
+
     refreshPopup();
+    
     marker.on('dragstart', () => { marker._oldLatLng = marker.getLatLng(); });
     marker.on('dragend', () => { showDragConfirmation(station.id, marker, marker._oldLatLng, marker.getLatLng()); });
+    
     stationMarkers[station.id] = marker;
     markerGroup.addLayer(marker);
+    marker._refreshPopupContent = refreshPopup;
 }
 
 function deleteStation(id) {
@@ -639,39 +671,66 @@ function deleteStation(id) {
 function showDragConfirmation(stationId, marker, oldLatLng, newLatLng) {
     const station = stations.find(s => s.id === stationId);
     if (!station) return;
+
     pendingDrag = { stationId, marker, oldLatLng, newLatLng, calculatedAlt: station.altitude };
-    document.getElementById('drag-station-name').textContent = station.nome;
-    document.getElementById('drag-old-coords').textContent = `${oldLatLng.lat.toFixed(4)}, ${oldLatLng.lng.toFixed(4)}`;
-    document.getElementById('drag-new-coords').textContent = `${newLatLng.lat.toFixed(4)}, ${newLatLng.lng.toFixed(4)}`;
+    
+    document.getElementById('drag-station-name').textContent = `${station.nome} [${station.codigo}]`;
+    document.getElementById('drag-old-coords').textContent = `${oldLatLng.lat.toFixed(6)}, ${oldLatLng.lng.toFixed(6)}`;
+    document.getElementById('drag-new-coords').textContent = `${newLatLng.lat.toFixed(6)}, ${newLatLng.lng.toFixed(6)}`;
+    
+    const loadingUi = document.getElementById('drag-altitude-loading');
+    const resultUi = document.getElementById('drag-altitude-result');
+    
+    loadingUi.classList.remove('hidden');
+    resultUi.classList.add('hidden');
     document.getElementById('drag-confirm-modal').classList.remove('hidden');
     
     fetch(`https://api.open-elevation.com/v1/public?locations=${newLatLng.lat},${newLatLng.lng}`)
     .then(res => res.json())
     .then(data => {
+        loadingUi.classList.add('hidden');
+        resultUi.classList.remove('hidden');
         if (data?.results?.length > 0) {
             const el = parseFloat(data.results[0].elevation).toFixed(1);
             pendingDrag.calculatedAlt = el;
             document.getElementById('drag-new-alt').textContent = el;
+        } else {
+            document.getElementById('drag-new-alt').textContent = station.altitude;
         }
+    }).catch(() => {
+        loadingUi.classList.add('hidden');
+        resultUi.classList.remove('hidden');
+        document.getElementById('drag-new-alt').textContent = station.altitude;
     });
 }
 
 document.getElementById('btn-drag-cancel').addEventListener('click', () => {
-    if (pendingDrag) { pendingDrag.marker.setLatLng(pendingDrag.oldLatLng); document.getElementById('drag-confirm-modal').classList.add('hidden'); pendingDrag = null; }
+    if (pendingDrag) { 
+        pendingDrag.marker.setLatLng(pendingDrag.oldLatLng); 
+        document.getElementById('drag-confirm-modal').classList.add('hidden'); 
+        pendingDrag = null; 
+    }
 });
+
 document.getElementById('btn-drag-confirm').addEventListener('click', async () => {
     if (pendingDrag) {
         const { stationId, newLatLng, calculatedAlt } = pendingDrag;
         const station = stations.find(s => s.id === stationId);
         if (station) {
-            station.latitude = newLatLng.lat; station.longitude = newLatLng.lng; station.altitude = calculatedAlt;
+            station.latitude = newLatLng.lat; 
+            station.longitude = newLatLng.lng; 
+            station.altitude = calculatedAlt;
+            station.endereco = "Buscando novo endereço OpenStreetMap...";
+            
+            updateTableRowAndPopup(station);
+            renderTable();
             
             fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${newLatLng.lat}&lon=${newLatLng.lng}`, {
                 headers: { 'Accept-Language': 'pt-BR', 'User-Agent': 'SIGEstacoes/3.0' }
             })
             .then(res => res.json())
             .then(data => {
-                station.endereco = data.display_name || 'Localização alterada.';
+                station.endereco = data.display_name || 'Nova área sem logradouro registrado.';
                 updateTableRowAndPopup(station);
                 renderTable();
             });
@@ -685,16 +744,28 @@ function updateTableRowAndPopup(station) {
     if (stationMarkers[station.id]?._refreshPopupContent) stationMarkers[station.id]._refreshPopupContent();
 }
 
+// ============================================================
+//  CADASTRO MANUAL VIA FORMULÁRIO OU BUSCA NOMINAL
+// ============================================================
 document.getElementById('station-form').addEventListener('submit', function(e) {
     e.preventDefault();
     const lat = parseFloat(document.getElementById('form-lat').value);
     const lng = parseFloat(document.getElementById('form-lng').value);
-    if (isNaN(lat)) return;
+    if (isNaN(lat)) return alert('Por favor, clique no mapa para capturar as coordenadas.');
+    
     const newStation = {
-        id: Date.now(), codigo: document.getElementById('form-code').value.trim(), nome: document.getElementById('form-name').value.trim().toUpperCase(),
-        latitude: lat, longitude: lng, altitude: parseFloat(document.getElementById('form-alt').value) || 0, endereco: document.getElementById('form-address').value
+        id: Date.now(), 
+        codigo: document.getElementById('form-code').value.trim(), 
+        nome: document.getElementById('form-name').value.trim().toUpperCase(),
+        latitude: lat, 
+        longitude: lng, 
+        altitude: parseFloat(document.getElementById('form-alt').value) || 0, 
+        endereco: document.getElementById('form-address').value
     };
-    stations.push(newStation); addStationMarker(newStation); clearDraft(); renderTable();
+    stations.push(newStation); 
+    addStationMarker(newStation); 
+    clearDraft(); 
+    renderTable();
 });
 
 async function searchAddress() {
@@ -733,23 +804,99 @@ async function searchAddress() {
             errorBox.classList.remove('hidden');
         }
     }).catch(() => {
-        errorBox.textContent = 'Falha de rede.';
+        errorBox.textContent = 'Falha na conexão espacial.';
         errorBox.classList.remove('hidden');
     });
 }
 
+// ============================================================
+//  MECANISMO DE FILA DE GEOCODIFICAÇÃO PARA IMPORTAÇÃO EM LOTE (CSV)
+// ============================================================
+function enqueueStationGeocode(stationId) {
+    if (geocodeQueue.length === 0) totalInQueue = 0;
+    geocodeQueue.push(stationId);
+    totalInQueue++;
+    updateQueueUi();
+    if (!isProcessingQueue) processNextQueueItem();
+}
+
+function processNextQueueItem() {
+    if (geocodeQueue.length === 0) {
+        isProcessingQueue = false;
+        updateQueueUi();
+        return;
+    }
+    isProcessingQueue = true;
+    const targetId = geocodeQueue.shift();
+    updateQueueUi();
+
+    const targetStation = stations.find(s => s.id === targetId);
+    if (targetStation) {
+        // Executa a requisição ao barramento Nominatim do OpenStreetMap
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${targetStation.latitude}&lon=${targetStation.longitude}`, {
+            headers: { 'Accept-Language': 'pt-BR', 'User-Agent': 'SIGEstacoes/3.0' }
+        })
+        .then(res => res.json())
+        .then(data => {
+            targetStation.endereco = data.display_name || 'Endereço resolvido a partir do CSV.';
+            updateTableRowAndPopup(targetStation);
+            renderTable();
+            // Intervalo de 1,2 segundos para obedecer as políticas de uso do OSM
+            setTimeout(processNextQueueItem, 1200);
+        })
+        .catch(() => {
+            targetStation.endereco = 'Não foi possível extrair o endereço.';
+            renderTable();
+            setTimeout(processNextQueueItem, 1200);
+        });
+    } else {
+        setTimeout(processNextQueueItem, 100);
+    }
+}
+
+function updateQueueUi() {
+    const block = document.getElementById('queue-status');
+    if (!block) return;
+    if (geocodeQueue.length > 0) {
+        block.classList.remove('hidden');
+        const processed = totalInQueue - geocodeQueue.length;
+        const percent = Math.round((processed / totalInQueue) * 100);
+        block.innerHTML = `
+            <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-2 shadow-sm">
+                <div class="flex items-center justify-between font-semibold">
+                    <span class="flex items-center">
+                        <svg class="animate-spin h-3.5 w-3.5 mr-2 text-emerald-600" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Extraindo Endereços do OSM...
+                    </span>
+                    <span class="font-mono">${processed}/${totalInQueue}</span>
+                </div>
+                <div class="w-full bg-emerald-200 rounded-full h-1.5 shadow-inner">
+                    <div class="bg-emerald-600 h-1.5 rounded-full transition-all duration-300" style="width:${percent}%"></div>
+                </div>
+            </div>`;
+    } else {
+        block.classList.add('hidden');
+    }
+}
+
+// ============================================================
+//  PRODUÇÃO DA TABELA DE DADOS
+// ============================================================
 function renderTable() {
     const body = document.getElementById('table-body');
     document.getElementById('station-count').textContent = `${stations.length} estações`;
     body.innerHTML = '';
     if (stations.length === 0) {
-        body.innerHTML = `<tr><td colspan="7" class="px-6 py-12 text-center text-xs text-slate-400 italic">Nenhum registro ativo.</td></tr>`;
+        body.innerHTML = `<tr><td colspan="7" class="px-6 py-12 text-center text-xs text-slate-400 italic">Nenhum registro ativo. Use a busca ou clique no mapa para cadastrar.</td></tr>`;
         return;
     }
     stations.forEach(s => {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-50 cursor-pointer text-xs border-b font-medium text-slate-600';
-        tr.onclick = () => { map.setView([s.latitude, s.longitude], 14); };
+        tr.onclick = () => { map.setView([s.latitude, s.longitude], 14); stationMarkers[s.id].openPopup(); };
         tr.innerHTML = `
             <td class="px-4 py-3 text-center text-slate-400 font-bold">${s.id.toString().slice(-4)}</td>
             <td class="px-4 py-3 font-bold text-emerald-600 font-mono">${s.codigo}</td>
@@ -757,11 +904,14 @@ function renderTable() {
             <td class="px-4 py-3 font-mono">${s.latitude.toFixed(5)}</td>
             <td class="px-4 py-3 font-mono">${s.longitude.toFixed(5)}</td>
             <td class="px-4 py-3 text-emerald-700 font-bold font-mono">${s.altitude} m</td>
-            <td class="px-4 py-3 truncate max-w-[250px] text-slate-400 italic">${s.endereco}</td>`;
+            <td class="px-4 py-3 truncate max-w-[250px] text-slate-400 italic" title="${s.endereco}">${s.endereco}</td>`;
         body.appendChild(tr);
     });
 }
 
+// ============================================================
+//  IMPORTAÇÃO, EXPORTAÇÃO E GEOLOCALIZAÇÃO
+// ============================================================
 function exportToCSV() {
     if (stations.length === 0) return;
     let csv = 'ID;Código;Nome;Latitude;Longitude;Altitude;Endereço\r\n';
@@ -771,8 +921,8 @@ function exportToCSV() {
 
 function exportToKML() {
     if (stations.length === 0) return;
-    let kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>`;
-    stations.forEach(s => kml += `<Placemark><name>${s.nome}</name><Point><coordinates>${s.longitude},${s.latitude},${s.altitude}</coordinates></Point></Placemark>`);
+    let kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>SIG Estações</name>`;
+    stations.forEach(s => kml += `<Placemark><name>${s.codigo} - ${s.nome}</name><description>${s.endereco}</description><Point><coordinates>${s.longitude},${s.latitude},${s.altitude}</coordinates></Point></Placemark>`);
     kml += `</Document></kml>`;
     triggerDownload(kml, 'sig_export.kml', 'application/vnd.google-earth.kml+xml');
 }
@@ -785,22 +935,41 @@ function triggerDownload(content, filename, mime) {
 
 document.getElementById('btn-import').addEventListener('click', function() {
     const file = document.getElementById('csv-file').files[0];
-    if (!file) return;
+    if (!file) return alert('Por favor, anexe um arquivo .csv primeiro.');
     const reader = new FileReader();
     reader.onload = function(e) {
         const lines = e.target.result.split(/\r?\n/);
-        for(let i=1; i<lines.length; i++) {
+        let importedCount = 0;
+        
+        for(let i = 1; i < lines.length; i++) {
             if (!lines[i].trim()) continue;
             const col = lines[i].split(';');
             if (col.length < 4) continue;
+            
+            const latParsed = parseFloat(col[3].replace(',','.'));
+            const lngParsed = parseFloat(col[4].replace(',','.'));
+            if (isNaN(latParsed) || isNaN(lngParsed)) continue;
+
+            const currentId = Date.now() + i;
             const station = {
-                id: Date.now() + i, codigo: col[1] || 'Importado', nome: col[2].toUpperCase(),
-                latitude: parseFloat(col[3].replace(',','.')), longitude: parseFloat(col[4].replace(',','.')),
-                altitude: parseFloat(col[5]) || 0, endereco: col[6] || 'Importado via lote'
+                id: currentId, 
+                codigo: col[1] || 'Importado', 
+                nome: col[2].toUpperCase(),
+                latitude: latParsed, 
+                longitude: lngParsed,
+                altitude: parseFloat(col[5]) || 0, 
+                endereco: 'Aguardando extração do endereço...'
             };
-            stations.push(station); addStationMarker(station);
+            
+            stations.push(station); 
+            addStationMarker(station);
+            importedCount++;
+            
+            // Direciona o marcador importado para a fila assíncrona de consulta Nominatim
+            enqueueStationGeocode(currentId);
         }
         renderTable();
+        alert(`Processamento concluído. ${importedCount} pontos carregados na fila de extração.`);
     };
     reader.readAsText(file);
 });
@@ -819,12 +988,12 @@ function toggleDeviceTracking() {
             document.getElementById('gps-status-text').textContent = 'Rastreando';
             if (!deviceMarker) { deviceMarker = L.marker([lat, lng]).addTo(map); map.setView([lat, lng], 15); } 
             else { deviceMarker.setLatLng([lat, lng]); }
-        }, err => alert('Erro no GPS nativo.'), { enableHighAccuracy: true });
+        }, err => alert('Não foi possível obter a fixação do GPS local.'), { enableHighAccuracy: true });
         isTrackingDevice = true;
     }
 }
 
-// Ouvintes de Eventos para os Modais de Ajuda
+// Inicializadores globais de controle de interface
 const helpModal = document.getElementById('help-modal');
 document.getElementById('btn-help').addEventListener('click', () => helpModal.classList.remove('hidden'));
 document.getElementById('btn-close-help').addEventListener('click', () => helpModal.classList.add('hidden'));
